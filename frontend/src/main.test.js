@@ -1,15 +1,24 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { renderRosterUI, isValidMatchResult, resolveHalUrl } from './main.js';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { renderRosterUI, isValidMatchResult, resolveHalUrl, transferCaptain } from './main.js';
 
 describe('HATEOAS UI Contract Tests (ua.cdu.edu.fotius.fspm.valorant)', () => {
     beforeEach(() => {
+        localStorage.clear();
+        localStorage.setItem('jwt_token', 'jwt-token-for-ProGamer#EUW');
+        localStorage.setItem('user_id', 'p-001');
         document.body.innerHTML = `
+            <div id="env-mode-badge"></div>
             <div id="auth-box"></div>
             <div id="user-select"></div>
             <div id="roster-header"></div>
             <div id="agents-grid"></div>
             <div id="hateoas-actions"></div>
+            <div id="match-result-card"></div>
         `;
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
     });
 
     it('GIVEN Roster response WITH _links.lock_in THEN renders Lock In button in DOM', () => {
@@ -131,5 +140,159 @@ describe('resolveHalUrl (follow links, never rebuild routes)', () => {
         const out = resolveHalUrl('/api/v1/rosters/r-101/lock');
         expect(out.endsWith('/api/v1/rosters/r-101/lock')).toBe(true);
         expect(out).not.toBe('/api/v1/rosters/r-101/lock'); // something was prefixed
+    });
+});
+
+describe('HATEOAS Captain Transfer (/rosters/{id}/captain)', () => {
+    const baseMembers = [
+        { slot: 1, playerId: 'p-001', playerTag: 'ProGamer#EUW', agentKey: 'jett', roleType: 'CAPTAIN' },
+        { slot: 2, playerId: 'p-002', playerTag: 'Tactician#UA', agentKey: 'omen', roleType: 'PLAYER' }
+    ];
+
+    beforeEach(() => {
+        localStorage.clear();
+        localStorage.setItem('jwt_token', 'jwt-token-for-ProGamer#EUW');
+        localStorage.setItem('user_id', 'p-001');
+        document.body.innerHTML = `
+            <div id="env-mode-badge"></div>
+            <div id="auth-box"></div>
+            <div id="user-select"></div>
+            <div id="roster-header"></div>
+            <div id="agents-grid"></div>
+            <div id="hateoas-actions"></div>
+            <div id="match-result-card"></div>
+        `;
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('GIVEN Roster WITH _links.transfer_captain THEN renders MAKE CAPTAIN button only for non-captain members', () => {
+        const roster = {
+            id: 'r-101',
+            captainId: 'p-001',
+            mapName: 'Ascent',
+            status: 'DRAFT',
+            members: baseMembers,
+            _links: {
+                self: { href: '/api/v1/rosters/r-101', method: 'GET' },
+                transfer_captain: { href: '/api/v1/rosters/r-101/captain', method: 'PUT' }
+            }
+        };
+
+        renderRosterUI(roster);
+
+        const buttons = document.querySelectorAll('.transfer-captain-btn');
+        expect(buttons.length).toBe(1);
+        expect(buttons[0].dataset.playerId).toBe('p-002');
+        expect(buttons[0].textContent.trim()).toBe('MAKE CAPTAIN');
+    });
+
+    it('GIVEN Roster WITHOUT _links.transfer_captain THEN does NOT render MAKE CAPTAIN buttons', () => {
+        const roster = {
+            id: 'r-101',
+            captainId: 'p-001',
+            mapName: 'Ascent',
+            status: 'DRAFT',
+            members: baseMembers,
+            _links: {
+                self: { href: '/api/v1/rosters/r-101', method: 'GET' }
+            }
+        };
+
+        renderRosterUI(roster);
+
+        expect(document.querySelectorAll('.transfer-captain-btn').length).toBe(0);
+    });
+
+    it('GIVEN 200 OK on transferCaptain THEN executes PUT via _links and performs Re-GET updating DOM _links', async () => {
+        const initialRoster = {
+            id: 'r-101',
+            captainId: 'p-001',
+            mapName: 'Ascent',
+            status: 'DRAFT',
+            members: baseMembers,
+            _links: {
+                self: { href: '/api/v1/rosters/r-101', method: 'GET' },
+                transfer_captain: { href: '/api/v1/rosters/r-101/captain', method: 'PUT' },
+                lock_in: { href: '/api/v1/rosters/r-101/lock', method: 'POST' }
+            }
+        };
+        const updatedRoster = {
+            id: 'r-101',
+            captainId: 'p-002',
+            mapName: 'Ascent',
+            status: 'DRAFT',
+            members: [
+                { slot: 1, playerId: 'p-001', playerTag: 'ProGamer#EUW', agentKey: 'jett', roleType: 'PLAYER' },
+                { slot: 2, playerId: 'p-002', playerTag: 'Tactician#UA', agentKey: 'omen', roleType: 'CAPTAIN' }
+            ],
+            _links: {
+                self: { href: '/api/v1/rosters/r-101', method: 'GET' }
+            }
+        };
+
+        renderRosterUI(initialRoster);
+        expect(document.querySelectorAll('.transfer-captain-btn').length).toBe(1);
+        expect(document.getElementById('lock-btn')).not.toBeNull();
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(new Response(null, { status: 200 }))
+            .mockResolvedValueOnce(new Response(JSON.stringify(updatedRoster), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' }
+            }));
+
+        const result = await transferCaptain('p-002', initialRoster);
+
+        expect(result).toEqual({ ok: true, status: 200 });
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+        const [putUrl, putOptions] = fetchSpy.mock.calls[0];
+        expect(putUrl).toBe(resolveHalUrl('/api/v1/rosters/r-101/captain'));
+        expect(putOptions.method).toBe('PUT');
+        expect(JSON.parse(putOptions.body)).toEqual({ newCaptainId: 'p-002' });
+        expect(putOptions.headers['X-Player-Id']).toBe('p-001');
+        expect(putOptions.headers['Authorization']).toBe('Bearer jwt-token-for-ProGamer#EUW');
+
+        const [regetUrl, regetOptions] = fetchSpy.mock.calls[1];
+        expect(regetUrl).toBe(resolveHalUrl('/api/v1/rosters/r-101'));
+        expect(regetOptions.headers['X-Player-Id']).toBe('p-001');
+
+        expect(document.querySelectorAll('.transfer-captain-btn').length).toBe(0);
+        expect(document.getElementById('lock-btn')).toBeNull();
+    });
+
+    it.each([
+        [400, 'SELF_CAPTAIN_TRANSFER', 'newCaptainId must differ from the current captain ID'],
+        [403, 'FORBIDDEN_NOT_CAPTAIN', 'Only roster captain (p-001) can perform this action'],
+        [409, 'ROSTER_NOT_IN_DRAFT', 'Cannot transfer captain when roster status is LOCKED']
+    ])('GIVEN API error %i (%s) THEN renders error card without Re-GET', async (status, code, message) => {
+        const roster = {
+            id: 'r-101',
+            captainId: 'p-001',
+            mapName: 'Ascent',
+            status: 'DRAFT',
+            members: baseMembers,
+            _links: {
+                transfer_captain: { href: '/api/v1/rosters/r-101/captain', method: 'PUT' }
+            }
+        };
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+            new Response(JSON.stringify({ code, message }), {
+                status,
+                headers: { 'Content-Type': 'application/json' }
+            })
+        );
+
+        const result = await transferCaptain('p-002', roster);
+
+        expect(result).toEqual({ ok: false, status, code, message });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        const card = document.getElementById('match-result-card');
+        expect(card.textContent).toContain('Transfer Captain Failed');
+        expect(card.textContent).toContain(message);
     });
 });
