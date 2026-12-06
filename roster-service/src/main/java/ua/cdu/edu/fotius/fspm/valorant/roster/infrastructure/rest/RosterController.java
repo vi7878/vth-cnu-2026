@@ -23,6 +23,7 @@ import io.micronaut.http.annotation.Put;
 import io.micronaut.serde.annotation.Serdeable;
 import io.micronaut.validation.Validated;
 import jakarta.inject.Inject;
+import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -253,7 +254,8 @@ public class RosterController {
         } else if (ex.getCode().startsWith("SLOT_OCCUPIED")) {
             status = HttpStatus.CONFLICT;
             log.warn("Domain error (conflict): {} - {}", ex.getCode(), ex.getMessage());
-        } else if (ex.getCode().startsWith("ROSTER_ALREADY_ARCHIVED")) {
+        } else if (ex.getCode().startsWith("ROSTER_ALREADY_ARCHIVED")
+                || ex.getCode().startsWith("ROSTER_NOT_IN_DRAFT")) {
             status = HttpStatus.CONFLICT;
             log.warn("Domain error (conflict): {} - {}", ex.getCode(), ex.getMessage());
         } else {
@@ -261,6 +263,12 @@ public class RosterController {
             log.error("Domain error (bad request): {} - {}", ex.getCode(), ex.getMessage());
         }
         return HttpResponse.status(status).body(new ErrorDto(ex.getCode(), ex.getMessage()));
+    }
+
+    @Error(exception = ConstraintViolationException.class)
+    public HttpResponse<ErrorDto> handleValidationError(HttpRequest<?> request, ConstraintViolationException ex) {
+        log.warn("Validation error: {}", ex.getMessage());
+        return HttpResponse.badRequest(new ErrorDto("VALIDATION_ERROR", ex.getMessage()));
     }
 
     private RosterResponseDto toHalResponse(Roster roster, PlayerId viewerId) {
