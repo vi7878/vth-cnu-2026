@@ -18,7 +18,9 @@ import ua.cdu.edu.fotius.fspm.valorant.roster.application.JwtTokenService;
  * Authenticates incoming API requests by validating the {@code Authorization: Bearer <token>} header.
  *
  * <p>The login endpoint ({@code POST /api/v1/auth/login}) is intentionally excluded — it is how
- * clients obtain a token, so it must be publicly accessible.</p>
+ * clients obtain a token, so it must be publicly accessible. The health probe
+ * ({@code GET /api/v1/health}) is excluded as well: it carries no business data and must answer
+ * without a token (cold-start pre-warming, monitoring).</p>
  *
  * <p>Token validation is stateless: the filter checks the token prefix
  * ({@code jwt-token-for-}) via {@link JwtTokenService}. No database lookup, no signing keys,
@@ -31,6 +33,7 @@ public class JwtAuthenticationFilter implements HttpServerFilter {
     private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
     private static final String LOGIN_PATH = "/api/v1/auth/login";
+    private static final String HEALTH_PATH = "/api/v1/health";
     private static final String AUTH_HEADER = "Authorization";
     private static final String BEARER_PREFIX = "Bearer ";
 
@@ -48,6 +51,11 @@ public class JwtAuthenticationFilter implements HttpServerFilter {
 
         // Login is public — clients need this endpoint to obtain a token
         if (request.getPath().equals(LOGIN_PATH)) {
+            return chain.proceed(request);
+        }
+
+        // Health probe is public — used by frontend pre-warming and by ops tooling (no token available)
+        if (request.getPath().equals(HEALTH_PATH)) {
             return chain.proceed(request);
         }
 

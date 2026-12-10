@@ -65,14 +65,19 @@ export async function apiFetch(url, options = {}) {
     }
 }
 
+// Health probe path from open-api/openapi.yaml — implemented by every backend service.
+export const HEALTH_PATH = '/api/v1/health';
+
 export function prewarmCloudServices() {
-    // Warmup the cloud services by calling their health endpoints
-    // This is a fire-and-forget call, so we don't need to wait for it
+    // Warm up the cloud services by calling their health endpoints (GET /api/v1/health).
+    // The call is fire-and-forget: the goal is the side effect (Cloud Run starts a scaled-to-zero
+    // instance, and the health check also touches the Neon database), so the response is ignored.
+    // rank-calculator-service has no frontend URL: it is woken by match-analytics-service on first submit.
     if (ROSTER_SERVICE && ROSTER_SERVICE !== 'mock') {
-        fetch(`${ROSTER_SERVICE}/health`).catch(() => {});
+        fetch(`${ROSTER_SERVICE}${HEALTH_PATH}`).catch(() => {});
     }
     if (ANALYTICS_SERVICE && ANALYTICS_SERVICE !== 'mock') {
-        fetch(`${ANALYTICS_SERVICE}/health`).catch(() => {});
+        fetch(`${ANALYTICS_SERVICE}${HEALTH_PATH}`).catch(() => {});
     }
 }
 
@@ -224,7 +229,7 @@ export async function loadRoster() {
     try {
         // Hardcoded roster URL with our fixed ID. In real life this would be provided from roster selection UI or by the component caller.
         const res = await apiFetch(`${ROSTER_SERVICE}/api/v1/rosters/r-101`, {
-            headers: { 
+            headers: {
                 'X-Player-Id': CURRENT_USER_ID,
                 'Authorization': `Bearer ${token}`
             }
@@ -291,10 +296,10 @@ export function renderRosterUI(roster, reason = 'unknown') {
                 </div>
                 <div class="flex items-center space-x-2">
                     <span class="px-3 py-1 font-mono text-xs font-bold rounded uppercase clip-corner ${
-                        roster.status === 'LOCKED' ? 'bg-red-950 text-red-300 border border-red-500/60 shadow-neon' : 
-                        roster.status === 'ARCHIVED' ? 'bg-gray-900 text-gray-400 border border-gray-700' :
-                        'bg-amber-950 text-amber-300 border border-amber-500/60'
-                    }">${roster.status} PHASE</span>
+        roster.status === 'LOCKED' ? 'bg-red-950 text-red-300 border border-red-500/60 shadow-neon' :
+            roster.status === 'ARCHIVED' ? 'bg-gray-900 text-gray-400 border border-gray-700' :
+                'bg-amber-950 text-amber-300 border border-amber-500/60'
+    }">${roster.status} PHASE</span>
                 </div>
             </div>
         </div>
@@ -312,17 +317,17 @@ export function renderRosterUI(roster, reason = 'unknown') {
     for (let i = 0; i < 5; i++) {
         const slot = i + 1;
         const member = members.find(m => m.slot === slot);
-        
+
         if (member) {
             // Find agent icon from availableAgents
             const agentIcon = availableAgents.find(a => a.displayName.toLowerCase() === member.agentKey.toLowerCase())?.fullPortrait || '/agent-placeholder.svg';
-            
+
             const removeLink = roster._links && roster._links[`remove_agent_${member.agentKey}`];
             const hasRemovePermission = removeLink !== undefined;
             const canTransferToMember = hasTransferCaptain
                 && member.roleType !== 'CAPTAIN'
                 && member.playerId !== roster.captainId;
-            
+
             grid.innerHTML += `
                 <div class="bg-valodark/90 border border-gray-700/80 rounded-lg p-3 flex items-center space-x-3 clip-card">
                     <img src="${agentIcon}"
@@ -422,14 +427,14 @@ window.selectAgentFromCatalog = async (agentKey) => {
     }
 
     const token = localStorage.getItem('jwt_token') || 'mock-jwt-token';
-    
+
     // Find next available slot
     const occupiedSlots = new Set(currentRoster.members.map(m => m.slot));
     let slot = 1;
     while (occupiedSlots.has(slot) && slot <= 5) {
         slot++;
     }
-    
+
     const playerId = `p-00${slot}`;
 
     if (ROSTER_SERVICE === 'mock') {
@@ -617,7 +622,7 @@ async function executeHalAction(link) {
     try {
         const res = await apiFetch(resolveHalUrl(link.href), {
             method: link.method,
-            headers: { 
+            headers: {
                 'X-Player-Id': CURRENT_USER_ID,
                 'Authorization': `Bearer ${token}`
             }
@@ -630,7 +635,7 @@ async function executeHalAction(link) {
 
 async function unarchiveRoster() {
     const token = localStorage.getItem('jwt_token') || 'mock-jwt-token';
-    
+
     if (ROSTER_SERVICE === 'mock') {
         currentRoster.status = 'DRAFT';
         currentRoster._links = mockServerLinks(currentRoster);
@@ -652,7 +657,7 @@ async function unarchiveRoster() {
     try {
         const res = await apiFetch(resolveHalUrl(unarchiveLink.href), {
             method: unarchiveLink.method,
-            headers: { 
+            headers: {
                 'X-Player-Id': CURRENT_USER_ID,
                 'Authorization': `Bearer ${token}`
             }
@@ -739,7 +744,7 @@ if (matchForm) {
 
             const res = await apiFetch(resolveHalUrl(submitLink.href), {
                 method: submitLink.method,
-                headers: { 
+                headers: {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${token}`
                 },

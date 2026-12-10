@@ -29,7 +29,12 @@ subprojects {
         useJUnitPlatform()
         maxHeapSize = "384m"
     }
-
+    tasks.withType<Test>().configureEach {
+        systemProperty("user.timezone", "Europe/Kyiv")
+    }
+    tasks.withType<JavaExec>().configureEach {
+        systemProperty("user.timezone", "Europe/Kyiv")
+    }
     extensions.configure<JavaPluginExtension> {
         toolchain {
             languageVersion.set(JavaLanguageVersion.of(25))
