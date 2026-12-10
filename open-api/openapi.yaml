@@ -13,6 +13,41 @@ servers:
     description: Rank Calculator Service (Stateless Internal Engine)
 
 paths:
+  /api/v1/health:
+    get:
+      summary: Health probe (liveness + database connectivity)
+      description: |
+        Implemented by **all three services** (roster-service :8080, match-analytics-service :8081,
+        rank-calculator-service :8082). The endpoint is public (no Bearer token) and is used by the frontend
+        `prewarmCloudServices()` to wake up scaled-to-zero Cloud Run instances.
+
+        Services with a database (roster-service, match-analytics-service) run `SELECT 1` against PostgreSQL:
+        `200` = service and DB are reachable, `503` = DB is unreachable.
+        rank-calculator-service is stateless: it has no `database` field and never returns `503`.
+      tags: [Observability]
+      security: []
+      responses:
+        '200':
+          description: Service is up (and its database is reachable, if it has one)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              examples:
+                withDatabase:
+                  summary: roster-service / match-analytics-service
+                  value: { status: UP, service: roster-service, database: UP }
+                stateless:
+                  summary: rank-calculator-service
+                  value: { status: UP, service: rank-calculator-service }
+        '503':
+          description: Service is running but its database is unreachable (roster-service, match-analytics-service only)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example: { status: DOWN, service: roster-service, database: DOWN }
+
   /api/v1/auth/login:
     post:
       summary: Authenticate player and issue JWT token
@@ -315,6 +350,31 @@ components:
       bearerFormat: JWT
 
   schemas:
+    HealthResponse:
+      type: object
+      required: [status, service]
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN]
+        service:
+          type: string
+          example: roster-service
+        database:
+          type: string
+          enum: [UP, DOWN]
+          description: Present only for services that own a PostgreSQL database
+
+    ErrorDto:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: ROSTER_NOT_FOUND
+        message:
+          type: string
+
     LoginRequest:
       type: object
       required: [playerTag, pin]
