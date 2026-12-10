@@ -2,7 +2,7 @@
 
 **Статус:** Accepted
 **Дата:** 2026-11-27
-**Автор:** Петро Недоноско (nedonosko.petro1126@vu.cdu.edu.ua)
+**Автор:** Петро Недоноско (nedonosko.petro1126@vu.cdu.edu.ua), Буценко Марія (butsenko.mariia1123@vu.cdu.edu.ua)
 **Область:** інфраструктура, деплой, Cloud Run, Neon PostgreSQL, Firebase Hosting
 
 ---
@@ -55,7 +55,7 @@ Phase 3: roster-service update (інжектується ANALYTICS_SERVICE_URL)
 
 - **Backend:** `@Retryable(attempts = "3", delay = "1s", multiplier = "2.0")` на `RosterServiceClient` та `RankCalculatorClient` в `match-analytics-service` (Micronaut Retry, zero extra dependencies).
 - **Timeouts:** `read-timeout: 25s`, `connect-timeout: 10s` в `application-cloud.yml`.
-- **Frontend:** `apiFetch()` з `AbortSignal.timeout(30000)` + індикатор «WAKING UP CLOUD SERVICES...» після 1.5 с; `prewarmCloudServices()` — fire-and-forget `/health` fetch при завантаженні сторінки.
+- **Frontend:** `apiFetch()` з `AbortSignal.timeout(30000)` + індикатор «WAKING UP CLOUD SERVICES...» після 1.5 с; `prewarmCloudServices()` — fire-and-forget `GET /api/v1/health` fetch при завантаженні сторінки.
 
 ### 6. Фронтенд (Firebase Hosting)
 

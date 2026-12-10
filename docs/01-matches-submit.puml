@@ -1,0 +1,156 @@
+@startuml 01-matches-submit
+title POST /api/v1/matches/submit — Activity Diagram (Swim Lanes)
+
+skinparam shadowing false
+skinparam defaultFontName DejaVu Sans
+skinparam defaultFontSize 12
+skinparam ArrowColor #455A64
+skinparam ActivityBorderColor #455A64
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ActivityDiamondBackgroundColor #FFF9C4
+skinparam ActivityDiamondBorderColor #455A64
+skinparam NoteBackgroundColor #FFFDE7
+skinparam NoteBorderColor #9E9E9E
+skinparam swimlaneWidth same
+skinparam swimlaneTitleFontStyle bold
+
+|#E3F2FD|C| Frontend SPA (Client)
+|#E8F5E9|MA| match-analytics-service
+|#FFF3E0|RS| roster-service
+|#F3E5F5|RC| rank-calculator-service
+|#ECEFF1|DB| analytics_db
+
+|C|
+start
+:Капітан натискає «Submit match»\n(є _links.submit_match у ростері зі статусом LOCKED);
+:**POST** /api/v1/matches/submit\nAuthorization: Bearer <JWT>\nbody: rosterId, playerId, mapName, isWin,\nroundMargin, kills, deaths, assists, combatScore, isAfk;
+
+|MA|
+:MatchController.submitMatch():\nперевірка заголовка Authorization;
+if (Bearer-токен присутній?) then ([ні])
+  :**401 Unauthorized**\nMissing or invalid Bearer token;
+  (E)
+  detach
+else ([так])
+endif
+
+:MatchApplicationService.submitMatch():\nперевірка ростеру перед відправкою;
+:**GET** /api/v1/rosters/{id}\nAuthorization: Bearer <JWT>;
+
+|RS|
+:JwtAuthenticationFilter: валідація JWT;
+if (JWT валідний?) then ([так])
+  :RosterController.getRoster():\nчитання з roster_db →\n200 (RosterResponse: status, _links) або 404;
+else ([ні])
+  :**401 Unauthorized**\n(запит відхилено у фільтрі,\nбез звернення до roster_db);
+endif
+
+|MA|
+switch (HTTP-статус відповіді roster-service?)
+case ( [401 / 403] )
+  :**401 Unauthorized / 403 Forbidden**\nErrorDto;
+  (E)
+  detach
+case ( [404 Not Found] )
+  :**400 Bad Request**\nROSTER_VERIFICATION_FAILED;
+  (E)
+  detach
+case ( [200 OK] )
+endswitch
+
+switch (Статус ростеру?)
+case ( [ARCHIVED] )
+  :**409 Conflict**\nMATCH_ALREADY_SUBMITTED;
+  (E)
+  detach
+case ( [DRAFT] )
+  :**400 Bad Request**\nROSTER_NOT_LOCKED;
+  (E)
+  detach
+case ( [LOCKED] )
+endswitch
+
+:**POST** /internal/v1/calculate-rating\nbody: isWin, roundMargin, kills,\ndeaths, assists, combatScore, isAfk;
+
+|RC|
+:Валідація тіла (@Valid)\nта RatingPolicy.calculate();
+
+|MA|
+if (Відповідь rank-calculator-service?) then ([400 / недоступний])
+  :**500 Internal Server Error**\n(помилка залежності, Match не створюється);
+  (E)
+  detach
+else ([200 OK: deltaRR, tierStatus])
+endif
+
+:Match.record(...):\nстворення доменного агрегату з RatingChange;
+:**POST** /api/v1/rosters/{id}/archive\nAuthorization: Bearer <JWT>;
+
+|RS|
+:RosterController.archive():\nRoster.archive() → status = ARCHIVED (roster_db);
+
+|MA|
+switch (HTTP-статус архівації?)
+case ( [409 Conflict: вже ARCHIVED] )
+  :**409 Conflict**\nMATCH_ALREADY_SUBMITTED;
+  (E)
+  detach
+case ( [інша помилка] )
+  :**400 Bad Request**\nROSTER_ARCHIVE_FAILED;
+  (E)
+  detach
+case ( [204 No Content] )
+endswitch
+
+:MatchRepository.save(match)\n(JDBI-транзакція);
+
+|DB|
+:**INSERT** INTO matches\n**INSERT** INTO match_players;
+
+|MA|
+if (Збереження успішне?) then ([помилка БД])
+  :Компенсація (Saga):\n**POST** /api/v1/rosters/{id}/unarchive\nAuthorization: Bearer <JWT>;
+  |RS|
+  :RosterController.unarchive():\nRoster.unarchive() → ARCHIVED → DRAFT;
+  |MA|
+  note right
+    Якщо компенсація теж не вдалась —
+    лише WARN у логах, клієнт все одно
+    отримує 500.
+  end note
+  :**500 Internal Server Error**\nMATCH_PERSISTENCE_FAILED;
+  (E)
+  detach
+else ([успішно])
+endif
+
+:**200 OK**\nMatchSubmissionResponse {matchId, deltaRR, tierStatus};
+
+|C|
+:renderMatchResult(): показати «+/- RR» і tierStatus;
+:loadRoster(): **GET** /api/v1/rosters/{id}\n(Re-GET для актуальних _links);
+
+|RS|
+:Відповідь: status = ARCHIVED,\n_links.unarchive (для капітана);
+
+|C|
+:Оновити UI ростеру;
+stop
+
+(E)
+|C|
+:Показати картку помилки\n(Match Submission Failed / Match Already Submitted);
+note right
+  Окрема гілка: сюди ведуть усі
+  з'єднувачі (E) з гілок помилок.
+  Це не продовження успішного сценарію.
+end note
+stop
+
+legend right
+  Доменні помилки повертаються як ErrorDto {code, message}.
+  Жирним позначено HTTP-статуси відповідей,
+  у квадратних дужках — guard conditions.
+  (E) — перехід до відображення помилки на клієнті.
+endlegend
+@enduml
